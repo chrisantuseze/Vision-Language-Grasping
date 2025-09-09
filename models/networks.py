@@ -258,29 +258,38 @@ class CLIPGraspFusion(nn.Module):
         bbox_pos_emb = self.bbox_pos_embbedding(x.to(self.device)) # shape = [N, L', D]
         return bbox_pos_emb
         
-    def mult_fusion(self, bbox_feat, text_feat):
-        text_feat = text_feat.unsqueeze(-2)
-        text_feat = text_feat.repeat(1, bbox_feat.shape[1], 1)
-        fusion_feat = bbox_feat * text_feat
+    def mult_fusion(self, bbox_feat, target_feat):
+        # target_feat = target_feat.unsqueeze(-2)
+        # target_feat = target_feat.repeat(1, bbox_feat.shape[1], 1)
+
+        # print(f"bbox_feat shape: {bbox_feat.shape}, target_feat shape: {target_feat.shape}")
+        fusion_feat = bbox_feat * target_feat
         return fusion_feat
     
-    def forward(self, bboxes, pos_bboxes, text, actions):
+    def forward(self, bboxes, pos_bboxes, target_bbox, target_pos_bbox, actions):
+        #@Chris - I don't think we need the target_pos_bbox
+
+        # print(f"bboxes shape: {bboxes.shape}, target_bbox shape: {target_bbox.shape}, actions shape: {actions.shape}")
+        # bboxes shape: torch.Size([1, 5, 3, 32, 32]), target_bbox shape: torch.Size([1, 1, 3, 32, 32]), actions shape: torch.Size([1, 3, 7])
 
         # encode bbox
         bbox_feat = self.encode_bbox(bboxes) # shape = [N, L, D] D=512
         # encode text
-        text_feat, _ = self.encode_text(text) # shape = [N, D]
+        # text_feat, _ = self.encode_text(text) # shape = [N, D]
+        target_feat = self.encode_bbox(target_bbox) # shape = [N, L, D]
         # fusion
-        fusion_feat = self.mult_fusion(bbox_feat, text_feat) # shape = [N, L, D]
+        fusion_feat = self.mult_fusion(bbox_feat, target_feat) # shape = [N, L, D] - torch.Size([1, 5, 512])
         
         # normalized features   
         bbox_feat_normlized = bbox_feat / bbox_feat.norm(dim=-1, keepdim=True)
-        text_feat_normlized = text_feat / text_feat.norm(dim=-1, keepdim=True)
+        target_feat_normlized = target_feat / target_feat.norm(dim=-1, keepdim=True)
         # cosine similarity as logits
         logit_scale = self.clip.logit_scale.exp()
-        logits_per_image = logit_scale * bbox_feat_normlized @ text_feat_normlized.t()
+        logits_per_image = logit_scale * bbox_feat_normlized # torch.Size([1, 5, 512]), torch.Size([1, 1, 512])
 
-        # logits_per_text = logit_scale * text_feat_normlized @ bbox_feat_normlized.t()
+        target_feat_normlized = target_feat_normlized.transpose(-1, -2)  # Shape: (1, 512, 1)
+        logits_per_image = logits_per_image @ target_feat_normlized  # shape = [N, L, L] - torch.Size([1, 5, 1])
+
         probs = logits_per_image.softmax(dim=-2).reshape(logits_per_image.shape[0], -1)
         
         # encode grasp
@@ -291,17 +300,14 @@ class CLIPGraspFusion(nn.Module):
         # encode bbox positions
         pos_bboxes = self.pos_projection(pos_bboxes)
         bbox_pos_feat = self.encode_bbox_pos(pos_bboxes) # shape = [N, L, D]
-        # bbox_pos_feat = bbox_pos_feat.permute(1, 0, 2) # NLD -> LND
 
         # add fusion
         bbox_compound_feat = bbox_pos_feat + bbox_feat
-        # concat fusion
-        # bbox_compound_feat = torch.cat((bbox_feat, bbox_pos_feat), dim=-1)
-        # bbox_compound_feat = self.pos_vision_fusion(bbox_compound_feat)
         bbox_compound_feat = bbox_compound_feat.permute(1, 0, 2)
 
         # cross attention
         cross_feat, attn_weights = self.cross_attn(q=grasp_feat, k=bbox_compound_feat, v=fusion_feat) # shape = [N, L', D]
+        # cross_feat shape: torch.Size([1, 3, 512]), probs shape: torch.Size([1, 5]), attn_weights shape: torch.Size([1, 3, 5])
         
         return cross_feat, probs, attn_weights
 

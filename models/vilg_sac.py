@@ -59,13 +59,14 @@ class ViLG(object):
             self.policy.eval()
 
 
-    def get_fusion_feature(self, bboxes, pos_bboxes, text, actions):
-        vilg_feature, clip_probs, vig_attn = self.vilg_fusion(bboxes, pos_bboxes, text, actions)
+    def get_fusion_feature(self, bboxes, pos_bboxes, target_bbox, target_pos_bbox, actions):
+        vilg_feature, clip_probs, vig_attn = self.vilg_fusion(bboxes, pos_bboxes, target_bbox, target_pos_bbox, actions)
         return vilg_feature, clip_probs, vig_attn
 
 
-    def select_action(self, bboxes, pos_bboxes, text, actions, evaluate=False):
-        sa, clip_probs, vig_attn = self.get_fusion_feature(bboxes, pos_bboxes, text, actions)
+    def select_action(self, bboxes, pos_bboxes, target_bbox, target_pos_bbox, actions, evaluate=False):
+        # print(f"select_action: bboxes shape: {bboxes.shape}, target_bbox shape: {target_bbox.shape}, actions shape: {actions.shape}")
+        sa, clip_probs, vig_attn = self.get_fusion_feature(bboxes, pos_bboxes, target_bbox, target_pos_bbox, actions)
         logits = self.policy(sa)
         if sa.shape[0] == 1:
             logits = logits.unsqueeze(0)
@@ -80,8 +81,8 @@ class ViLG(object):
         return logits.detach().cpu().numpy(), action.detach().cpu().numpy()[0], clip_probs.detach().cpu().numpy(), vig_attn.detach().cpu().numpy()[0]
 
 
-    def forward(self, bboxes, pos_bboxes, text, actions):
-        sa, probs, _ = self.get_fusion_feature(bboxes, pos_bboxes, text, actions)
+    def forward(self, bboxes, pos_bboxes, target_bbox, target_pos_bbox, actions):
+        sa, probs, _ = self.get_fusion_feature(bboxes, pos_bboxes, target_bbox, target_pos_bbox, actions)
         logits = self.policy(sa)
         
         if sa.shape[0] == 1:
@@ -100,7 +101,15 @@ class ViLG(object):
     def update_parameters(self, memory, batch_size, updates):
 
         # Sample a batch from memory
-        lang_batch, bboxes_batch, pos_bboxes_batch, grasps_batch, action_batch, reward_batch, mask_batch, next_bboxes_batch, next_pos_bboxes_batch, next_grasps_batch = memory.sample(batch_size=batch_size)
+        target_bbox_batch, target_pos_bbox_batch, bboxes_batch, pos_bboxes_batch, \
+        grasps_batch, action_batch, reward_batch, mask_batch, \
+        next_bboxes_batch, next_pos_bboxes_batch, next_target_bbox_batch, next_target_pos_bbox_batch, \
+        next_grasps_batch = memory.sample(batch_size=batch_size)
+
+        target_bbox_batch = torch.FloatTensor(target_bbox_batch).to(self.device)
+        target_pos_bbox_batch = torch.FloatTensor(target_pos_bbox_batch).to(self.device)
+        next_target_bbox_batch = torch.FloatTensor(next_target_bbox_batch).to(self.device)
+        next_target_pos_bbox_batch = torch.FloatTensor(next_target_pos_bbox_batch).to(self.device)
 
         bboxes_batch = torch.FloatTensor(bboxes_batch).to(self.device)
         grasps_batch = torch.FloatTensor(grasps_batch).to(self.device)
@@ -113,7 +122,8 @@ class ViLG(object):
         mask_batch = torch.FloatTensor(mask_batch).to(self.device)
 
         with torch.no_grad():
-            next_sa, _, _ = self.get_fusion_feature(next_bboxes_batch, next_pos_bboxes_batch, lang_batch, next_grasps_batch)
+            # print(f"next_bboxes_batch shape: {next_bboxes_batch.shape}, next_target_bbox_batch shape: {next_target_bbox_batch.shape}, next_grasps_batch shape: {next_grasps_batch.shape}")
+            next_sa, _, _ = self.get_fusion_feature(next_bboxes_batch, next_pos_bboxes_batch, next_target_bbox_batch, next_target_pos_bbox_batch, next_grasps_batch)
 
             logits = self.policy(next_sa)
             if next_sa.shape[0] == 1:
@@ -136,7 +146,7 @@ class ViLG(object):
 
             next_q_value = reward_batch + mask_batch * self.gamma * (min_qf_next_target)
             
-        sa, _, _ = self.get_fusion_feature(bboxes_batch, pos_bboxes_batch, lang_batch, grasps_batch)
+        sa, _, _ = self.get_fusion_feature(bboxes_batch, pos_bboxes_batch, target_bbox_batch, target_pos_bbox_batch, grasps_batch)
         qf1, qf2 = self.critic(sa)  # Two Q-functions to mitigate positive bias in the policy improvement step        
 
 
@@ -154,7 +164,7 @@ class ViLG(object):
         # torch.nn.utils.clip_grad_norm_(self.critic.parameters(), 0.1)
         self.critic_optim.step()
 
-        sa, probs, _ = self.get_fusion_feature(bboxes_batch, pos_bboxes_batch, lang_batch, grasps_batch)
+        sa, probs, _ = self.get_fusion_feature(bboxes_batch, pos_bboxes_batch, target_bbox_batch, target_pos_bbox_batch, grasps_batch)
         logits = self.policy(sa)
         if sa.shape[0] == 1:
             logits = logits.unsqueeze(0)
@@ -232,7 +242,7 @@ class ViLG(object):
 
         # update feature module with total loss
         with torch.no_grad():
-            next_sa, probs, _ = self.get_fusion_feature(next_bboxes_batch, next_pos_bboxes_batch, lang_batch, next_grasps_batch)
+            next_sa, probs, _ = self.get_fusion_feature(next_bboxes_batch, next_pos_bboxes_batch, next_target_bbox_batch, next_target_pos_bbox_batch, next_grasps_batch)
             
             logits = self.policy(next_sa)
             if next_sa.shape[0] == 1:
@@ -254,7 +264,7 @@ class ViLG(object):
             next_q_value = reward_batch + mask_batch * self.gamma * (min_qf_next_target)
             next_q_value = next_q_value[0]
 
-        sa, probs, _ = self.get_fusion_feature(bboxes_batch, pos_bboxes_batch, lang_batch, grasps_batch)
+        sa, probs, _ = self.get_fusion_feature(bboxes_batch, pos_bboxes_batch, target_bbox_batch, target_pos_bbox_batch, grasps_batch)
         qf1, qf2 = self.critic(sa)  # Two Q-functions to mitigate positive bias in the policy improvement step        
         qf1 = torch.max(qf1.squeeze(-1), dim=1)[0]
         qf2 = torch.max(qf2.squeeze(-1), dim=1)[0]

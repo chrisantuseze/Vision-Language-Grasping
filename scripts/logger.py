@@ -103,6 +103,22 @@ class Logger:
             os.path.join(self.visualizations_directory, "%06d.%s.png" % (iteration, name)),
             affordance_vis,
         )
+
+    def find_latest_checkpoint(self, path="2025-09-06-15-30-33-train"):
+        latest_dir = os.path.join(os.path.abspath("logs"), path, "checkpoints")
+
+        checkpoints = []
+        for file in os.listdir(latest_dir):
+            if os.path.isfile(os.path.join(latest_dir, file)):
+                checkpoints.append(file)
+        
+        if not checkpoints:
+            return None
+        
+        checkpoints.sort()
+        latest_ckpt_file = checkpoints[-1]
+        
+        return os.path.join(latest_dir, latest_ckpt_file)
     
     # Save model parameters
     def save_checkpoint(self, model, datatime, suffix="", ckpt_path=None):
@@ -120,7 +136,8 @@ class Logger:
 
     # Load model parameters
     def load_checkpoint(self, model, ckpt_path, evaluate=False):
-        print('Loading models from {}'.format(ckpt_path))
+        print(f"\033[032m Loading previous checkpoint from {ckpt_path}\033[0m")
+
         if ckpt_path is not None:
             checkpoint = torch.load(ckpt_path)
 
@@ -142,4 +159,6 @@ class Logger:
                 model.policy.train()
                 model.critic.train()
                 model.critic_target.train()
+
+        print("✅ Checkpoint loaded successfully.")
 

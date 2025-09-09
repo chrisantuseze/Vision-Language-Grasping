@@ -19,10 +19,13 @@ class ReplayMemory:
         self.action_buffer = []
         self.reward_buffer = []
         self.done_buffer = []
-        self.lang_buffer = []
+        self.target_bboxes_buffer = []
+        self.target_pos_bboxes_buffer = []
+        self.next_target_bboxes_buffer = []
+        self.next_target_pos_bboxes_buffer = []
 
 
-    def push(self, bbox, pos_bbox, grasp, lang_goal, action, reward, next_bbox, next_pos_bbox, next_grasp, done):
+    def push(self, bbox, pos_bbox, grasp, target_bbox, target_pos_bbox, action, reward, next_bbox, next_pos_bbox, next_grasp, next_target_bbox, next_target_pos_bbox, done):
         if len(self.bboxes_buffer) < self.capacity:
             self.bboxes_buffer.append(None)
             self.pos_bboxes_buffer.append(None)
@@ -33,7 +36,10 @@ class ReplayMemory:
             self.action_buffer.append(None)
             self.reward_buffer.append(None)
             self.done_buffer.append(None)
-            self.lang_buffer.append(None)
+            self.target_bboxes_buffer.append(None)
+            self.target_pos_bboxes_buffer.append(None)
+            self.next_target_bboxes_buffer.append(None)
+            self.next_target_pos_bboxes_buffer.append(None)
         
         # !!! newaxis for batch size 1 !!!
         self.bboxes_buffer[self.position] = bbox[np.newaxis, :]
@@ -45,13 +51,16 @@ class ReplayMemory:
         self.action_buffer[self.position] = np.array([action])[np.newaxis, :]
         self.reward_buffer[self.position] = np.array([reward])[np.newaxis, :]
         self.done_buffer[self.position] = np.array([done])[np.newaxis, :]
-        self.lang_buffer[self.position] = lang_goal
+        self.target_bboxes_buffer[self.position] = target_bbox[np.newaxis, :]
+        self.target_pos_bboxes_buffer[self.position] = target_pos_bbox[np.newaxis, :]
+        self.next_target_bboxes_buffer[self.position] = next_target_bbox[np.newaxis, :]
+        self.next_target_pos_bboxes_buffer[self.position] = next_target_pos_bbox[np.newaxis, :]
 
         self.position = (self.position + 1) % self.capacity
 
     def sample(self, batch_size):
         batch = np.random.choice(range(len(self.bboxes_buffer)), batch_size) 
-        lang_batch = itemgetter(*batch)(self.lang_buffer)
+        # lang_batch = itemgetter(*batch)(self.lang_buffer)
         bboxes_batch = itemgetter(*batch)(self.bboxes_buffer)
         pos_bboxes_batch = itemgetter(*batch)(self.pos_bboxes_buffer)
         grasps_batch = itemgetter(*batch)(self.grasps_buffer)
@@ -60,9 +69,16 @@ class ReplayMemory:
         done_batch = itemgetter(*batch)(self.done_buffer)
         next_bboxes_batch = itemgetter(*batch)(self.next_bboxes_buffer)
         next_pos_bboxes_batch = itemgetter(*batch)(self.next_pos_bboxes_buffer)
-        next_grasps_batch = itemgetter(*batch)(self.next_grasps_buffer)       
+        next_grasps_batch = itemgetter(*batch)(self.next_grasps_buffer)
+
+        target_bbox_batch = itemgetter(*batch)(self.target_bboxes_buffer)
+        target_pos_bbox_batch = itemgetter(*batch)(self.target_pos_bboxes_buffer)
+        next_target_bbox_batch = itemgetter(*batch)(self.next_target_bboxes_buffer)
+        next_target_pos_bbox_batch = itemgetter(*batch)(self.next_target_pos_bboxes_buffer) 
         
-        return lang_batch, bboxes_batch, pos_bboxes_batch, grasps_batch, action_batch, reward_batch, done_batch, next_bboxes_batch, next_pos_bboxes_batch, next_grasps_batch
+        return target_bbox_batch, target_pos_bbox_batch, bboxes_batch, pos_bboxes_batch, \
+        grasps_batch, action_batch, reward_batch, done_batch, \
+        next_bboxes_batch, next_pos_bboxes_batch, next_target_bbox_batch, next_target_pos_bbox_batch, next_grasps_batch
 
     def __len__(self):
         return len(self.bboxes_buffer)

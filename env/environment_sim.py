@@ -106,6 +106,8 @@ class Environment:
             else:
                 self.target_obj_lst = self.target_obj_dir
 
+        print("self.target_obj_dir:", self.target_obj_dir)
+
         self.lang_goal = LANG_TEMPLATES[template_id].format(keyword=keyword)
         pb.addUserDebugText(text=self.lang_goal, textPosition=[0.8, -0.2, 0], textColorRGB=[0, 0, 1], textSize=2)
         
@@ -470,6 +472,7 @@ class Environment:
                 body_id = pb.loadURDF(
                     target_mesh_file, object_position, pb.getQuaternionFromEuler(object_orientation)
                 )
+                print("Adding target object:", target_mesh_file, "and body_id:", body_id)
                 # pb.changeVisualShape(body_id, -1, rgbaColor=object_color)
                 body_ids.append(body_id)
                 self.target_obj_ids.append(body_id)
@@ -508,25 +511,28 @@ class Environment:
                     2 * np.pi * np.random.random_sample(),
                     2 * np.pi * np.random.random_sample(),
                 ]
-                body_id = pb.loadURDF(
-                    curr_mesh_file, object_position, pb.getQuaternionFromEuler(object_orientation)
-                )
-                body_ids.append(body_id)
-                self.add_object_id(body_id)
-                self.wait_static()
-
-                out_file.write(
-                    "%s %.18e %.18e %.18e %.18e %.18e %.18e\n"
-                    % (
-                        curr_mesh_file,
-                        object_position[0],
-                        object_position[1],
-                        object_position[2],
-                        object_orientation[0],
-                        object_orientation[1],
-                        object_orientation[2],
+                try:
+                    body_id = pb.loadURDF(
+                        curr_mesh_file, object_position, pb.getQuaternionFromEuler(object_orientation)
                     )
-                )
+                    body_ids.append(body_id)
+                    self.add_object_id(body_id)
+                    self.wait_static()
+
+                    out_file.write(
+                        "%s %.18e %.18e %.18e %.18e %.18e %.18e\n"
+                        % (
+                            curr_mesh_file,
+                            object_position[0],
+                            object_position[1],
+                            object_position[2],
+                            object_orientation[0],
+                            object_orientation[1],
+                            object_orientation[2],
+                        )
+                    )
+                except Exception:
+                    pass
 
 
         return body_ids, True
@@ -575,15 +581,18 @@ class Environment:
                 obj_orientations[object_idx][1],
                 obj_orientations[object_idx][2],
             ]
-            body_id = pb.loadURDF(
-                curr_mesh_file,
-                object_position,
-                pb.getQuaternionFromEuler(object_orientation),
-                flags=pb.URDF_ENABLE_SLEEPING
-            )
-            self.add_object_id(body_id)
-            success &= self.wait_static()
-            success &= self.wait_static()
+            try:
+                body_id = pb.loadURDF(
+                    curr_mesh_file,
+                    object_position,
+                    pb.getQuaternionFromEuler(object_orientation),
+                    flags=pb.URDF_ENABLE_SLEEPING
+                )
+                self.add_object_id(body_id)
+                success &= self.wait_static()
+                success &= self.wait_static()
+            except Exception:
+                pass
 
         # give time to stop
         for _ in range(5):

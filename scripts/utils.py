@@ -10,7 +10,7 @@ from PIL import Image
 import matplotlib.pyplot as plt
 from scipy.spatial.transform import Rotation as R
 from env.constants import WORKSPACE_LIMITS, PIXEL_SIZE
-
+import unveiler.utils.object_comparison as compare
 
 reconstruction_config = {
     'nb_neighbors': 50,
@@ -265,12 +265,95 @@ def get_fuse_pointcloud(env):
 
     return fuse_pcd
 
+def get_object_centroid(mask):
+    # Calculate the centroid (center of mass)
+    M = cv2.moments(mask)
+    if M['m00'] != 0:
+        cx = int(M['m10'] / M['m00'])
+        cy = int(M['m01'] / M['m00'])
+    else:
+        # Handle the case when the contour is empty
+        cx, cy = 0, 0
 
-def get_true_bboxs(env, color_image, depth_image, mask_image):
+    return [cx, cy]
+
+
+def get_distance(point1, point2):
+    # Calculate the differences
+
+    '''
+    d = √((x2 - x1)^2 + (y2 - y1)^2)
+    '''
+
+    delta_x = point2[0] - point1[0]
+    delta_y = point2[1] - point1[1]
+
+    # Calculate the squared differences
+    delta_x_squared = delta_x ** 2
+    delta_y_squared = delta_y ** 2
+
+    # Sum of squared differences
+    sum_of_squared_diff = delta_x_squared + delta_y_squared
+
+    # Calculate the distance
+    distance = math.sqrt(sum_of_squared_diff)
+
+    # print("Distance between the two points:", distance)
+    return distance
+
+def convert_to_bin_mask(color_image):
+    gray_image_from_color = cv2.cvtColor(color_image, cv2.COLOR_BGR2GRAY)
+    ret, binary_mask = cv2.threshold(gray_image_from_color, 127, 255, cv2.THRESH_BINARY)
+    return binary_mask
+    
+def find_target(processed_masks, old_target_mask): 
+    valid_objs = {}
+
+    old_target_mask = convert_to_bin_mask(old_target_mask)
+
+    for idx, mask in enumerate(processed_masks):
+        mask = convert_to_bin_mask(mask)
+        if compare.object_compare(mask, old_target_mask):
+            valid_objs[idx] = (mask, get_object_centroid(mask))
+
+    # no target is found in the scene
+    if not valid_objs:
+        print("No target is found in the scene")
+        return -1, None
+
+    # pick the object with the closest distance to the old target as the new target
+    min_dist = float('inf')
+    target_point = get_object_centroid(old_target_mask)
+    # logging.info("target_point:", target_point)
+
+    idx = -1
+    mask = None
+
+    dist_threshold = 100 # TODO: this is subject to change
+    for key, value in valid_objs.items():
+        point = value[1]
+        dist = get_distance(target_point, point)
+        # logging.info("point:", point, "dist:", dist)
+
+        if dist < min_dist and dist < dist_threshold: # update only when the object isn't too far away from the previous target
+            min_dist = dist
+            idx = key
+            mask = value[0]
+        
+    return idx, mask
+
+def get_true_bboxs(env, color_image, depth_image, mask_image, target_object_mask):
     # get mask of all objects
     bbox_images = []
     bbox_positions = []
-    for obj_id in env.obj_ids["rigid"]:
+
+    target_bbox_image = None
+    target_bbox_position = None
+
+    # for obj_id in env.obj_ids["rigid"]:
+    for object_ in env.objects:
+        obj_id = object_.body_id
+
         mask = np.zeros(mask_image.shape).astype(np.uint8)
         mask[mask_image == obj_id] = 255
         _, _, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
@@ -296,6 +379,8 @@ def get_true_bboxs(env, color_image, depth_image, mask_image):
 
             bbox_image = color_image[y0:y1, x0:x1]
             bbox_images.append(bbox_image)
+
+            # cv2.imwrite(f'bbox_image_{obj_id}.png', bbox_image)
             
             pixel_x = (x0 + x1) // 2
             pixel_y = (y0 + y1) // 2
@@ -306,7 +391,65 @@ def get_true_bboxs(env, color_image, depth_image, mask_image):
             ]
             bbox_positions.append(bbox_pos)
 
-    return bbox_images, bbox_positions
+    print(f"Found {len(bbox_images)} objects in the scene.")
+    if len(bbox_images) == 0:
+        return bbox_images, bbox_positions, target_bbox_image, target_bbox_position
+    
+    if target_object_mask is None:
+        target_bbox_image = bbox_images[0]
+        target_bbox_position = bbox_positions[0]
+        print(f"Target object not found, using first object in bbox_images as target.")
+    else:
+        target_id, target_mask = find_target(bbox_images, target_object_mask)
+        print(f"Found target object {target_id}")
+        target_bbox_image = bbox_images[target_id]
+        target_bbox_position = bbox_positions[target_id]
+
+    return bbox_images, bbox_positions, target_bbox_image, target_bbox_position
+
+def get_action_diff(selected_action, gt_action):
+    pos1 = selected_action['pos']
+    pos2 = gt_action['pos']
+    pos_diff = np.linalg.norm(pos2 - pos1)
+
+    quat1 = selected_action['quat'].as_vector()
+    quat2 = gt_action['quat'].as_vector()
+    quat_diff = np.linalg.norm(quat2 - quat1)
+
+    return pos_diff + quat_diff
+
+def get_reward(grasp_info, bbox_images, old_target_bbox_image):
+    """
+    Calculate the reward based on grasp stability and singulation condition.
+    """
+    stable = grasp_info['stable']
+    collision = grasp_info['collision']
+    contacts = grasp_info['num_contacts']
+    reward = 0
+
+    # action_diff = get_action_diff(grasp_info['action'], grasp_info['gt_action'])
+    # reward -= action_diff
+
+    target_id, target_mask = find_target(bbox_images, old_target_bbox_image)
+    if stable and target_id == -1:
+        reward += 3
+
+    elif stable:
+        reward += 2
+
+    if collision:
+        reward -= 0.5
+
+    reward -= (contacts)/len(bbox_images)
+
+    print(f"\033[034m num_contacts: {contacts}, stable: {stable}, target_id: {target_id}, reward: {reward} \033[0m")
+
+    # if stable and action_diff <= 0.3:
+    #     reward += 1
+
+    # print('action_diff:', action_diff, "reward:", reward)
+
+    return reward, target_id
 
 
 def relabel_mask(env, mask_image):
@@ -385,7 +528,7 @@ def rotate_point(origin, point, angle):
 
 
 # Preprocess of model input
-def preprocess(bbox_images, bbox_positions, grasp_pose_set, n_px):
+def preprocess(bbox_images, bbox_positions, grasp_pose_set, n_px, target_bbox_image, target_bbox_position):
     transform = Compose([
         Resize(n_px, interpolation=Image.BICUBIC),
         CenterCrop(n_px),
@@ -401,8 +544,8 @@ def preprocess(bbox_images, bbox_positions, grasp_pose_set, n_px):
             remain_bboxes.append(bbox_images[i])  # shape = [n_obj, H, W, C]
             remain_bbox_positions.append(bbox_positions[i])
     print('Remaining bbox number', len(remain_bboxes))
-    bboxes = None
-    for remain_bbox in remain_bboxes:
+
+    def get_bboxes(remain_bbox, bboxes):
         remain_bbox = Image.fromarray(remain_bbox)
         # padding
         w,h = remain_bbox.size
@@ -419,21 +562,43 @@ def preprocess(bbox_images, bbox_positions, grasp_pose_set, n_px):
             bboxes = remain_bbox_
         else:
             bboxes = torch.cat((bboxes, remain_bbox_), dim=0) # shape = [n_obj, C, patch_size, patch_size]
+
+        return bboxes
+
+    bboxes = None
+    for remain_bbox in remain_bboxes:
+        bboxes = get_bboxes(remain_bbox, bboxes)
+
+    target_bbox = get_bboxes(target_bbox_image, None)
+
     if bboxes != None:
         bboxes = bboxes.unsqueeze(0) # shape = [1, n_obj, C, patch_size, patch_size]
+
+    if target_bbox != None:
+        target_bbox = target_bbox.unsqueeze(0) # shape = [1, n_obj, C, patch_size, patch_size]
     
-    pos_bboxes = None
-    for bbox_pos in remain_bbox_positions:
+    def get_pos_bboxes(bbox_pos, pos_bboxes):
         bbox_pos = torch.from_numpy(np.array(bbox_pos))
         bbox_pos = bbox_pos.unsqueeze(0)
         if pos_bboxes == None:
             pos_bboxes = bbox_pos
         else:
             pos_bboxes = torch.cat((pos_bboxes, bbox_pos), dim=0) # shape = [n_obj, pos_dim]
+
+        return pos_bboxes
+
+    pos_bboxes = None
+    for bbox_pos in remain_bbox_positions:
+        pos_bboxes = get_pos_bboxes(bbox_pos, pos_bboxes)
+    
+    target_pos_bbox = get_pos_bboxes(target_bbox_position, None) if target_bbox_position is not None else None
+
     if pos_bboxes != None:
         pos_bboxes = pos_bboxes.unsqueeze(0).to(dtype=torch.float32) # shape = [1, n_obj, pos_dim]
     
-
+    if target_pos_bbox != None:
+        target_pos_bbox = target_pos_bbox.unsqueeze(0).to(dtype=torch.float32) # shape = [1, n_obj, pos_dim]
+    
     grasps = None
     for grasp in grasp_pose_set:
         grasp = torch.from_numpy(grasp)
@@ -444,7 +609,7 @@ def preprocess(bbox_images, bbox_positions, grasp_pose_set, n_px):
             grasps = torch.cat((grasps, grasp), dim=0) # shape = [n_grasp, grasp_dim]
     grasps = grasps.unsqueeze(0).to(dtype=torch.float32) # shape = [1, n_grasp, grasp_dim]
 
-    return remain_bboxes, bboxes, pos_bboxes, grasps
+    return remain_bboxes, bboxes, pos_bboxes, grasps, target_bbox, target_pos_bbox
 
 
 def plot_probs(text, bboxes, probs):
