@@ -48,9 +48,9 @@ class UnveilerEnvironment:
         self.bounds = np.array(params['env']['workspace']['bounds'])
         self.push_distance = 0.10
 
-        self.nr_objects = [2, 4]
+        # self.nr_objects = [2, 3]
 
-        # self.nr_objects = [2, 6]
+        self.nr_objects = [2, 6]
         # self.nr_objects = [6, 9]
         # self.nr_objects = [9, 12]
 
@@ -147,7 +147,7 @@ class UnveilerEnvironment:
             self.remove_flat_objs()
 
             # pack objects closer to the middle
-            self.centralize_objs(force_magnitude=1)#2)
+            # self.centralize_objs(force_magnitude=1)#2)
 
             # remove flat objects
             self.remove_flat_objs()
@@ -243,7 +243,7 @@ class UnveilerEnvironment:
 
         pose = np.array(action, dtype=np.float32)
         quat = pose[-4:]
-        quat = Quaternion(w=quat[0], x=quat[1], y=quat[2], z=quat[3])
+        quat = Quaternion(w=quat[3], x=quat[0], y=quat[1], z=quat[2])
         aperture = self.rng.uniform(self.aperture_limits[0], self.aperture_limits[1])
         action = {'pos': pose[:3],
                 'quat': quat,

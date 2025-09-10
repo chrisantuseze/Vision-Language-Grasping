@@ -131,6 +131,8 @@ def train():
     iteration = 0
     updates = 0
 
+    count_stable = 0
+
     for episode in range(num_episode):
         episode_reward = 0
         episode_steps = 0
@@ -241,8 +243,8 @@ def train():
                 break
             
             # print("Next bbox images shape", [img.shape for img in next_bbox_images], "Next target bbox image shape", next_target_bbox_image.shape)
-            cv2.imwrite('z_next_target_bbox_image.png', next_target_bbox_image)
-            cv2.imwrite('z_next_color_image.png', next_color_image)
+            # cv2.imwrite('z_next_target_bbox_image.png', next_target_bbox_image)
+            # cv2.imwrite('z_next_color_image.png', next_color_image)
 
             ############# Reward calculation #############            
             # done = grasp_info['stable']
@@ -260,7 +262,9 @@ def train():
             episode_steps += 1
             iteration += 1
             episode_reward += reward
-            print("\033[034m Episode: {}, total numsteps: {}, reward: {}\033[0m".format(episode, iteration, round(reward, 2)))
+
+            count_stable += 1 if grasp_info['stable'] else 0
+            print("\033[034mEpisode: {}, total numsteps: {}, stable: {}, count_stable: {}, reward: {}\033[0m".format(episode, iteration, grasp_info['stable'], count_stable, round(reward, 2)))
 
             # next_pcd = utils.get_fuse_pointcloud(env)
             next_pcd = general_utils.get_fuse_pointcloud(next_obs)
@@ -320,7 +324,7 @@ def train():
             obs = next_obs
             target_bbox_image = next_target_bbox_image
 
-        print(f"Average time for grasp detection and action selection: {np.mean(np.array(times))}")
+        # print(f"Average time for grasp detection and action selection: {np.mean(np.array(times))}")
         
         if (episode + 1) % args.save_model_interval == 0:
             print("\033[32m Saving checkpoint...\033[0m")
@@ -331,7 +335,7 @@ def train():
         logger.write_to_log('episode_reward', logger.episode_reward_logs)
         logger.write_to_log('episode_step', logger.episode_step_logs)
         logger.write_to_log('episode_success', logger.episode_success_logs)
-        print("\033[034m Episode: {}, total numsteps: {}, episode steps: {}, episode reward: {}, success: {}\033[0m".format(episode, iteration, episode_steps, round(episode_reward, 2), done))
+        print("\033[034mEpisode: {}, total numsteps: {}, episode steps: {}, episode reward: {}, success: {}\033[0m".format(episode, iteration, episode_steps, round(episode_reward, 2), done))
 
 
 # python -c "import torch, gc; gc.collect(); torch.cuda.empty_cache()"

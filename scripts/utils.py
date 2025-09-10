@@ -440,10 +440,6 @@ def get_reward(grasp_info, bbox_images, old_target_bbox_image):
     if collision:
         reward -= 0.5
 
-    reward -= (contacts)/len(bbox_images)
-
-    print(f"\033[034m num_contacts: {contacts}, stable: {stable}, target_id: {target_id}, reward: {reward} \033[0m")
-
     # if stable and action_diff <= 0.3:
     #     reward += 1
 

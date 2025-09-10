@@ -104,7 +104,7 @@ class Logger:
             affordance_vis,
         )
 
-    def find_latest_checkpoint(self, path="2025-09-06-15-30-33-train"):
+    def find_latest_checkpoint(self, path="2025-09-09-13-37-22-train"):
         latest_dir = os.path.join(os.path.abspath("logs"), path, "checkpoints")
 
         checkpoints = []
